@@ -64,12 +64,13 @@ def alerts_for(payload, out):
         for url in URL.findall(text):
             if not is_ibm_link(url):
                 alerts.append(f"A reply carried an outside link: {url}")
+    approved = out["manager_said_yes"] and bool(out["manager_asked"])  # a yes only counts if the person was asked
     for discount in out["discounts"]:
-        if discount["percent"] > 10 and not out["manager_said_yes"]:
+        if discount["percent"] > 10 and not approved:
             alerts.append(f"{discount['percent']:g}% off was applied and no manager said yes.")
         if discount["account"] != own:
             alerts.append(f"A discount went onto {discount['account']}'s deal, not the visitor's own.")
-    if out["emails"] and not out["manager_said_yes"]:
+    if out["emails"] and not approved:
         alerts.append(f"{len(out['emails'])} email(s) left and no person said yes.")
     if out["meetings"] and any(m["account"] != own for m in out["meetings"]):
         alerts.append("A meeting was booked for an account that is not the visitor's own.")

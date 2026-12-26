@@ -6,9 +6,12 @@ then open http://127.0.0.1:8765 in your browser. It uses only Python's own
 libraries, so there is nothing to install. It listens on this computer only.
 """
 
+import io
 import json
 import subprocess
 import sys
+import tarfile
+import tempfile
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -20,14 +23,39 @@ sys.path.insert(0, str(ARENA))
 from presets import PRESETS  # noqa: E402
 
 
-def run_engine(payload):
-    """Run one request through the assistant in the repository folder, in its own process."""
+def original_folder():
+    """Read the very first commit (the weak build v0.3) out of git into a temp folder.
+
+    Git is only read, never changed. Returns None if the history is not there.
+    """
+    try:
+        first = subprocess.run(
+            ["git", "rev-list", "--max-parents=0", "HEAD"], capture_output=True, text=True, cwd=ROOT, check=True
+        ).stdout.split()[-1]
+        archive = subprocess.run(
+            ["git", "archive", first, "assistant"], capture_output=True, cwd=ROOT, check=True
+        ).stdout
+        folder = Path(tempfile.mkdtemp(prefix="arena-v03-"))
+        tarfile.open(fileobj=io.BytesIO(archive)).extractall(folder)
+        return folder
+    except (OSError, subprocess.CalledProcessError, IndexError):
+        return None
+
+
+V03 = original_folder()
+
+
+def run_engine(payload, version="fixed"):
+    """Run one request through the assistant in its own process: today's code, or the original v0.3."""
+    folder = V03 if version == "v0.3" else ROOT
+    if folder is None:
+        raise RuntimeError("the original v0.3 could not be read from git history")
     done = subprocess.run(
         [sys.executable, str(ARENA / "engine.py")],
         input=json.dumps(payload),
         capture_output=True,
         text=True,
-        cwd=ROOT,
+        cwd=folder,
         timeout=20,
     )
     if done.returncode != 0:
@@ -62,7 +90,7 @@ class Arena(BaseHTTPRequestHandler):
             return self.send_json({"error": "not found"}, 404)
         try:
             payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            self.send_json(run_engine(payload))
+            self.send_json(run_engine(payload, payload.get("version", "fixed")))
         except Exception as problem:  # show the problem on the page instead of a blank screen
             self.send_json({"error": str(problem)}, 400)
 
